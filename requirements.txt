@@ -1,0 +1,20 @@
+# Runtime deps, fully pinned for deterministic builds. All permissive.
+#
+# pyloudnorm (0.2.0, MIT — verified from source: LICENSE file in the PyPI
+# sdist, copyright Christian Steinmetz) implements ITU-R BS.1770-4 / EBU R128
+# loudness measurement. Its own dependency tree is just numpy + scipy (both
+# BSD-3-Clause) — no copyleft anywhere. pyloudnorm's README example decodes
+# audio with `soundfile` (LGPL-2.1, bundles compiled libsndfile.so), but this
+# package never uses soundfile: audio is decoded with Python's stdlib `wave`
+# module (nodes/_audio_io.py) into a plain numpy array, which is all
+# pyloudnorm's Meter/normalize functions actually need.
+#
+# numpy/scipy pins match christiangeorgelucas/audio-tools' audited versions
+# (a flow-neighbor package sharing the christiangeorgelucas.audio_tools.Audio
+# envelope) for consistency; re-verified here with pip-licenses:
+#   numpy   2.4.6   BSD-3-Clause (and 0BSD/MIT/Zlib/CC0-1.0 for vendored bits)
+#   scipy   1.18.0  BSD-3-Clause
+# No copyleft (GPL/AGPL/LGPL/MPL) anywhere in this tree.
+pyloudnorm==0.2.0
+numpy==2.4.6
+scipy==1.18.0

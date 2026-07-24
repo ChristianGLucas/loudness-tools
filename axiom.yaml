@@ -1,0 +1,37 @@
+name: christiangeorgelucas/loudness-tools
+version: 0.1.0
+language: python
+description: Broadcast/streaming audio loudness measurement per ITU-R BS.1770-4 / EBU R128 (Loudness, Normalisation and Permitted Maximum Level of Audio Signals) — integrated (gated) loudness in LUFS, momentary and short-term loudness time series, EBU Tech 3342 Loudness Range (LRA), true-peak (dBTP) estimation via oversampling, and loudness/peak normalization to a target level (e.g. -23 LUFS EBU R128, -14 LUFS common streaming targets). Wraps pyloudnorm 0.2.0 (MIT) — numpy/scipy only, no copyleft anywhere in the tree. Audio is decoded from WAV file bytes or raw PCM samples using Python's stdlib `wave` module — never soundfile/libsndfile (LGPL) or librosa/audioread — so the whole tree stays permissive.
+nodes:
+    - name: MeasureIntegratedLoudness
+      description: Measure the whole-signal integrated (gated) loudness in LUFS, per ITU-R BS.1770-4 — frequency-weight the signal (K-weighting by default, or DeMan), compute mean-square power over 400ms blocks at 75% overlap, then apply the standard's two-stage absolute (-70 LUFS) and relative (-10 LU) gating before the final loudness value. This is the metric EBU R128 / streaming loudness targets (e.g. -23 LUFS, -14 LUFS) are measured against. Malformed, empty, non-finite, silent, too-short (<0.4s), or too-many-channel (>5) audio returns a structured error rather than raising.
+      input: IntegratedLoudnessInput
+      output: IntegratedLoudnessResult
+    - name: MeasureMomentaryLoudness
+      description: Measure momentary loudness (EBU R128 "M") — the ungated BS.1770 loudness of a sliding 400ms window, refreshed every 100ms (75% overlap), across the whole clip. Unlike MeasureIntegratedLoudness this is NOT gated to a single value — it returns the full time series, useful for spotting loud moments or driving a loudness meter display. Malformed, empty, non-finite, too-short (<0.4s), or too-many-channel (>5) audio returns a structured error rather than raising.
+      input: MomentaryLoudnessInput
+      output: LoudnessSeriesResult
+    - name: MeasureShortTermLoudness
+      description: Measure short-term loudness (EBU R128 "S") — the ungated BS.1770 loudness of a sliding 3-second window, sampled roughly every 100ms (97% overlap, matching the block/refresh rate EBU Tech 3342 uses to build its own loudness-range distribution), across the whole clip. Useful for tracking loudness trends over a program without the single-value gating MeasureIntegratedLoudness applies. Malformed, empty, non-finite, too-short (<3s), or too-many-channel (>5) audio returns a structured error rather than raising.
+      input: ShortTermLoudnessInput
+      output: LoudnessSeriesResult
+    - name: MeasureLoudnessRange
+      description: Measure Loudness Range (LRA) in LU, per EBU Tech 3342 — the 95th minus 10th percentile of the (absolute- and relative-gated) short-term loudness distribution, a single number summarizing how much a program's loudness varies over time (a compressed, uniform program has low LRA; a dynamic one has high LRA). Returns measurable=false (lra=0) when the signal is too quiet for any analysis block to clear the -70 LUFS absolute gate. Malformed, empty, non-finite, too-short (<1.5s), or too-many-channel (>5) audio returns a structured error rather than raising.
+      input: LoudnessRangeInput
+      output: LoudnessRangeResult
+    - name: MeasureTruePeak
+      description: Estimate true peak in dBTP, per ITU-R BS.1770-4 Annex 2 — oversample the signal (4x by default) and scan for the maximum absolute inter-sample value, which can exceed the plain sample peak (also returned, in dBFS) for signals with energy near the Nyquist frequency. Broadcast delivery specs commonly cap this at -1 or -2 dBTP to guarantee no downstream D/A converter or lossy codec clips. This is an oversampling-based ESTIMATE (polyphase resampling via scipy), not a bit-exact implementation of Annex 2's specified interpolation filter. Malformed, empty, non-finite, or too-many-channel (>5) audio returns a structured error rather than raising.
+      input: TruePeakInput
+      output: TruePeakResult
+    - name: NormalizeToTarget
+      description: Compute the gain (in dB) that takes a caller-supplied audio clip from its measured integrated loudness to a target LUFS value — e.g. -23.0 for EBU R128 broadcast delivery or -14.0 for common streaming platform targets. Optionally returns the gain-applied audio as 16-bit PCM WAV. Sets clipping_risk=true (informational only — the audio is never limited or clipped for you) when applying the computed gain would push the loudest sample to or above full scale. Malformed, empty, non-finite, too-short (<0.4s), too-many-channel (>5), or too-quiet-to-measure audio returns a structured error rather than raising.
+      input: NormalizeToTargetInput
+      output: NormalizeResult
+    - name: NormalizeToPeak
+      description: Compute the gain (in dB) that scales a caller-supplied audio clip's current sample peak to a target peak in dBFS — e.g. -1.0 for a common -1 dBFS safety margin before a downstream loudness or true-peak pass. Plain linear peak normalization, distinct from LUFS-based loudness normalization (see NormalizeToTarget) — useful for gain-staging headroom rather than perceived loudness. Optionally returns the gain-applied audio as 16-bit PCM WAV. Malformed, empty, non-finite, or all-silent audio returns a structured error rather than raising.
+      input: NormalizeToPeakInput
+      output: PeakNormalizeResult
+    - name: MeasureLoudnessReport
+      description: Measure the full broadcast-delivery loudness picture in one call — integrated loudness (LUFS), loudness range (LRA), and true/sample peak (dBTP/dBFS) — the combination most delivery specs (EBU R128, streaming platform loudness targets) check against, without invoking MeasureIntegratedLoudness / MeasureLoudnessRange / MeasureTruePeak separately. loudness_range_lra is 0 with lra_measurable=false when the signal is too quiet for LRA's absolute gate, but the report as a whole still requires a finite integrated loudness. True peak uses the default 4x oversampling factor. Malformed, empty, non-finite, silent, too-short (<1.5s), or too-many-channel (>5) audio returns a structured error rather than raising.
+      input: LoudnessReportInput
+      output: LoudnessReportResult

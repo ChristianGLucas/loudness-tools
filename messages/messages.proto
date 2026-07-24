@@ -1,0 +1,235 @@
+// This file defines the data contracts (messages) for your Axiom package.
+// Every node's --input and --output refers to a message defined here.
+//
+// Run `axiom create message <Name>` to scaffold a new message below.
+// Run `axiom generate` to compile these definitions into language bindings in gen/.
+//
+// DOCUMENTATION
+//   Comments written directly above a message or field declaration are extracted
+//   automatically at publish time and shown in the Axiom registry as documentation.
+//   Write your descriptions there — no separate doc files needed.
+//
+//   Leading comment  (no blank line before the declaration) → registry description ✓
+//   Detached comment (blank line before the declaration)    → ignored by registry  ✗
+//
+// This file is yours to edit. Axiom only appends new message blocks — it never
+// overwrites or removes content you have written.
+
+syntax = "proto3";
+
+package christiangeorgelucas.loudness_tools;
+
+// A structurally-identical LOCAL COPY of christiangeorgelucas/audio-tools'
+// canonical `Audio` envelope (same fields, same numbers, same semantics —
+// caller-supplied WAV file bytes or raw PCM samples + sample_rate/channels/
+// sample_format). This package first tried `axiom import`-ing and embedding
+// audio-tools' actual Audio type as a field (the cross-package-coherence
+// pattern this skill recommends trying first): `axiom generate` compiled it
+// successfully, but the resulting proto import was NOT resolvable by `axiom
+// validate` (and therefore `axiom test`, which gates on validate) — a real
+// platform friction, filed as feedback (see the retrospective). Falling back
+// to a local copy, as the skill's contingency directs. Because the two
+// packages' messages now live in different proto packages
+// (christiangeorgelucas.loudness_tools vs christiangeorgelucas.audio_tools),
+// a flow composing them needs a one-line CEL reconstruction at the edge
+// rather than a bare whole-message pick — see the retrospective for detail.
+message Audio {
+  // Audio bytes (base64-encoded over the JSON bridge). For format="wav", a
+  // complete WAV/RIFF file. For format="pcm", raw interleaved samples with
+  // no container/header — sample_rate, channels, and sample_format below
+  // must all be set.
+  bytes data = 1;
+  // "wav" or "pcm". If empty on input, auto-detected from `data`'s leading
+  // RIFF/WAVE magic bytes (treated as "wav" if present, otherwise an error).
+  // Always set on output.
+  string format = 2;
+  // Sample rate in Hz. REQUIRED on input when format="pcm" (ignored for
+  // "wav" — read from the container header instead). Always set on output.
+  int32 sample_rate = 3;
+  // Channel count. REQUIRED on input when format="pcm" (ignored for "wav" —
+  // read from the container header instead). Always set on output.
+  int32 channels = 4;
+  // Sample encoding for format="pcm": one of "int16" (default), "int32", or
+  // "float32". REQUIRED on input when format="pcm" and not int16. Ignored
+  // for "wav". Not populated on output (output is always 16-bit PCM WAV).
+  string sample_format = 5;
+  // Structured error message; empty on success. Set (with all other fields
+  // at their zero value) instead of raising on malformed, empty, or
+  // oversized input. Only meaningful on output.
+  string error = 6;
+}
+
+// Every measurement/normalize node below accepts the Audio envelope above.
+// `filter_class` (accepted on every measurement node below) selects the ITU-R BS.1770-4
+// frequency-weighting filter applied before gating: "" or "K-weighting" (default — the
+// standard's primary filter) or "DeMan" (an alternate, independently-derived set of filter
+// coefficients that Brecht De Man's research found to more closely match the coefficients
+// listed literally in the ITU-R BS.1770-4 text; see pyloudnorm's docs). Any other value is a
+// structured error.
+
+// Input for MeasureIntegratedLoudness.
+message IntegratedLoudnessInput {
+  Audio audio = 1;
+  // "" (default) = "K-weighting"; or "DeMan". Any other value is a structured error.
+  string filter_class = 2;
+}
+
+// Output of MeasureIntegratedLoudness: the whole-signal gated loudness (BS.1770-4 Annex 2 —
+// filter, mean-square per 400ms block at 75% overlap, then absolute (-70 LUFS) and relative
+// (-10 LU below the ungated mean) gating before the final log-mean).
+message IntegratedLoudnessResult {
+  // Integrated (gated) loudness in LUFS (dB relative to full scale, K/DeMan-weighted).
+  double lufs = 1;
+  int32 channels = 2;
+  double duration_seconds = 3;
+  // The filter_class actually applied ("K-weighting" or "DeMan").
+  string filter_class_used = 4;
+  // Structured error message; empty on success. Set (with all other fields at their zero
+  // value) instead of raising on malformed, empty, too-short, or too-many-channel input.
+  string error = 5;
+}
+
+// Input for MeasureMomentaryLoudness.
+message MomentaryLoudnessInput {
+  Audio audio = 1;
+  string filter_class = 2;
+}
+
+// Input for MeasureShortTermLoudness.
+message ShortTermLoudnessInput {
+  Audio audio = 1;
+  string filter_class = 2;
+}
+
+// Output of MeasureMomentaryLoudness (400ms window, updated every 100ms — EBU R128 "M") and
+// MeasureShortTermLoudness (3s window, updated every ~100ms — EBU R128 "S" measurement rate).
+// Both are the UNGATED per-block loudness series BS.1770-4 computes before its own absolute/
+// relative gating collapses it to one integrated value — i.e. the same series
+// MeasureIntegratedLoudness gates internally, exposed here as a time series in its own right.
+message LoudnessSeriesResult {
+  // Per-block loudness in LUFS, one entry per analysis block, ungated.
+  repeated double lufs_values = 1;
+  // Block center time in seconds from the start of the clip, same length as lufs_values.
+  repeated double time_seconds = 2;
+  int32 count = 3;
+  string filter_class_used = 4;
+  // Structured error message; empty on success. Set instead of raising on malformed, empty,
+  // too-short, or too-many-channel input.
+  string error = 5;
+}
+
+// Input for MeasureLoudnessRange.
+message LoudnessRangeInput {
+  Audio audio = 1;
+  string filter_class = 2;
+}
+
+// Output of MeasureLoudnessRange: EBU Tech 3342 Loudness Range (LRA) — the 95th minus 10th
+// percentile of the (absolute- and relative-gated) short-term loudness distribution, in LU.
+message LoudnessRangeResult {
+  // Loudness range in LU. Only meaningful when measurable=true.
+  double lra = 1;
+  // False when the signal is too quiet for any block to clear the -70 LUFS absolute gate
+  // (LRA is undefined for near-silent input) — lra is 0 in that case, not NaN.
+  bool measurable = 2;
+  string filter_class_used = 3;
+  string error = 4;
+}
+
+// Input for MeasureTruePeak.
+message TruePeakInput {
+  Audio audio = 1;
+  // Oversampling factor for inter-sample peak estimation. 0 = default (4x, the ITU-R
+  // BS.1770-4 Annex 2 minimum). Must be a power of two between 2 and 16 if set.
+  int32 oversample_factor = 2;
+}
+
+// Output of MeasureTruePeak: an ITU-R BS.1770-4 Annex 2 style true-peak ESTIMATE — polyphase
+// oversampling (scipy.signal.resample_poly) followed by a max-absolute-sample scan — alongside
+// the plain (non-oversampled) sample peak for comparison. This is an estimate, not a bit-exact
+// reference implementation of Annex 2's specified interpolation filter: true peak values may
+// differ slightly (typically << 0.5 dB for music/speech content) from a reference meter built
+// to the exact specified filter coefficients.
+message TruePeakResult {
+  // Per-channel true-peak estimate in dBTP (0 dBTP = full scale).
+  repeated double true_peak_dbtp = 1;
+  // Maximum true-peak estimate across all channels, in dBTP — the value a broadcast delivery
+  // spec (e.g. "-1 dBTP max") checks against.
+  double max_true_peak_dbtp = 2;
+  // Per-channel plain sample peak (no oversampling) in dBFS, for comparison.
+  repeated double sample_peak_dbfs = 3;
+  double max_sample_peak_dbfs = 4;
+  int32 channels = 5;
+  int32 oversample_factor_used = 6;
+  string error = 7;
+}
+
+// Input for NormalizeToTarget.
+message NormalizeToTargetInput {
+  Audio audio = 1;
+  // Target integrated loudness in LUFS, e.g. -23.0 (EBU R128) or -14.0 (common streaming target).
+  double target_lufs = 2;
+  string filter_class = 3;
+  // If true, also return the gain-applied audio as 16-bit PCM WAV (base64). If false, only
+  // the measured loudness and gain are returned (cheaper when the caller only needs the number).
+  bool return_audio = 4;
+}
+
+// Output of NormalizeToTarget: the gain (in dB) that takes the input from its measured
+// integrated loudness to target_lufs — output_lufs = input_lufs + gain_db, always, since
+// scaling a signal's amplitude by a constant shifts its BS.1770 loudness by exactly that
+// gain in dB (the gating formula is a log of a sum of squares of the scaled signal).
+message NormalizeResult {
+  double input_lufs = 1;
+  // Gain in dB to apply to reach target_lufs (may be negative).
+  double gain_db = 2;
+  // input_lufs + gain_db (always equal to the requested target_lufs by construction).
+  double output_lufs = 3;
+  // Only set if return_audio=true: the gain-applied signal, re-encoded as 16-bit PCM WAV.
+  Audio normalized_audio = 4;
+  // True if applying gain_db would push the loudest sample at or above full scale (0 dBFS) —
+  // informational only; the audio (if returned) is NOT limited or clipped for you.
+  bool clipping_risk = 5;
+  string filter_class_used = 6;
+  string error = 7;
+}
+
+// Input for NormalizeToPeak.
+message NormalizeToPeakInput {
+  Audio audio = 1;
+  // Target sample peak in dBFS, e.g. -1.0 for a common -1 dBFS safety margin.
+  double target_peak_dbfs = 2;
+  bool return_audio = 3;
+}
+
+// Output of NormalizeToPeak: the gain that scales the input's current sample peak to
+// target_peak_dbfs (simple linear peak normalization — distinct from loudness normalization;
+// useful for headroom/gain-staging before a downstream loudness pass).
+message PeakNormalizeResult {
+  double input_peak_dbfs = 1;
+  double gain_db = 2;
+  double output_peak_dbfs = 3;
+  Audio normalized_audio = 4;
+  string error = 5;
+}
+
+// Input for MeasureLoudnessReport.
+message LoudnessReportInput {
+  Audio audio = 1;
+  string filter_class = 2;
+}
+
+// Output of MeasureLoudnessReport: the combined broadcast-delivery loudness metrics in one
+// call — integrated loudness, loudness range, and true/sample peak — for a caller that wants
+// the full BS.1770/EBU R128 picture without invoking each node separately.
+message LoudnessReportResult {
+  double integrated_lufs = 1;
+  double loudness_range_lra = 2;
+  bool lra_measurable = 3;
+  double max_true_peak_dbtp = 4;
+  double max_sample_peak_dbfs = 5;
+  int32 channels = 6;
+  double duration_seconds = 7;
+  string filter_class_used = 8;
+  string error = 9;
+}
